@@ -83,8 +83,35 @@
     }
     const iv = (count) => join(new Uint8Array(4), count);
 
+    // ---- Copies kept in Backblaze ----
+    // Scrambled with their own key. The label is checked too, so a copy can't
+    // be swapped with a different one without being noticed.
+    async function storageKey(master) {
+        const base = master instanceof CryptoKey ? master : await keepable(master);
+        const bits = await subtle.deriveBits({ name: 'HKDF', hash: 'SHA-256', salt: new Uint8Array(32), info: enc.encode('hub v1 storage') }, base, 256);
+        return subtle.importKey('raw', bits, 'AES-GCM', false, ['encrypt', 'decrypt']);
+    }
+    async function box(key, label, bytes) {
+        const nonce = random(12);
+        return join(nonce, new Uint8Array(await subtle.encrypt({ name: 'AES-GCM', iv: nonce, additionalData: enc.encode(label) }, key, bytes)));
+    }
+    async function unbox(key, label, bytes) {
+        return new Uint8Array(await subtle.decrypt({ name: 'AES-GCM', iv: bytes.slice(0, 12), additionalData: enc.encode(label) }, key, bytes.slice(12)));
+    }
+    // The list of what's stored. The front part is readable, since the browser
+    // needs the salt to turn the password into the key.
+    function packIndex(front, boxed) {
+        const h = enc.encode(JSON.stringify(front)), size = new Uint8Array(4);
+        new DataView(size.buffer).setUint32(0, h.length);
+        return join(size, h, boxed);
+    }
+    function unpackIndex(bytes) {
+        const n = new DataView(bytes.buffer, bytes.byteOffset).getUint32(0);
+        return { front: JSON.parse(dec.decode(bytes.subarray(4, 4 + n))), boxed: bytes.subarray(4 + n) };
+    }
+
     const packet = (kind, data) => join(Uint8Array.of(kind), data instanceof Uint8Array ? data : enc.encode(JSON.stringify(data)));
     const parse = (message) => JSON.parse(dec.decode(message.subarray(1)));
 
-    return { KIND, MIN_ITERATIONS, random, b64, unb64, join, deriveMaster, keepable, sessionKeys, prove, checkProof, sealer, opener, packet, parse };
+    return { KIND, MIN_ITERATIONS, random, b64, unb64, join, deriveMaster, keepable, sessionKeys, prove, checkProof, sealer, opener, packet, parse, storageKey, box, unbox, packIndex, unpackIndex };
 });

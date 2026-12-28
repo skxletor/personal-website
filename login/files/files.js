@@ -14,7 +14,7 @@
     const TEXT = new Set('txt md csv tsv json xml html css js ts py m c h cpp hpp ino java gcode nc log ini cfg yaml yml tex bat ps1 sh'.split(' '));
     const ext = (name) => (name.match(/\.([^.]+)$/) || ['', ''])[1].toLowerCase();
 
-    let hub = null, path = '', openFile = null, retry = 1000, loadCount = 0, lastTouch = Date.now(), wasUnlocked = false, remembered = null;
+    let canStar = false, hub = null, path = '', openFile = null, retry = 1000, loadCount = 0, lastTouch = Date.now(), remembered = null, session = null, src = null, turn = 0;
 
     // ---- Small helpers ----
     function el(tag, props = {}, ...kids) {
@@ -61,23 +61,21 @@
     }
     function pc(text, on) { $('pc').textContent = text; $('pc').classList.toggle('on', !!on); }
 
+    // The page always keeps a line open to hear when the PC comes and goes (hub).
+    // Files come from "src": that same line, or the online copies while it's off.
+    const know = () => remembered || session;
     function connect() {
         hub = new HubConnection({
             online(yes) {
                 retry = 1000;
-                pc(yes ? 'PC connected' : 'PC offline', yes);
-                if (yes && remembered) {
-                    gate('Unlocking', 'This device is remembered, so you can skip the password.');
-                    unlock({});
-                } else if (yes) {
-                    gate(wasUnlocked ? 'Your PC reconnected' : 'Unlock your files', wasUnlocked ? 'Enter your Files password to pick up where you left off.' : 'Enter the Files password you set in the hub app.', true);
-                } else {
-                    gate('Your PC is offline', 'Turn on your laptop and make sure the hub app is running and connected. This page will notice on its own.');
-                }
+                turn++;
+                if (yes) goLive(); else goAway(turn);
             },
             lost(reason) {
-                if (reason === 'login') { localStorage.removeItem('token'); Remember.forget().then(() => { location.href = '../'; }); return; }
+                turn++;
+                if (reason === 'login') { logOut(); return; }
                 pc('Reconnecting');
+                src = null;
                 gate('Connecting to the server', 'This can take up to a minute if the server was asleep.');
                 setTimeout(connect, retry);
                 retry = Math.min(retry * 2, 20000);
@@ -85,6 +83,34 @@
         });
         hub.connect(token);
     }
+    function logOut() { localStorage.removeItem('token'); Remember.forget().then(() => { location.href = '../'; }); }
+
+    function goLive() {
+        pc('PC connected', true);
+        if (know()) {
+            gate('Unlocking', 'One moment.');
+            unlock(hub, {});
+        } else locked(hub, 'Unlock your files', 'Enter the Files password you set in the hub app.');
+    }
+    async function goAway(now) {
+        pc('PC offline');
+        src = null;
+        gate('Your PC is offline', 'Looking for online copies.');
+        const copies = new CopiesConnection(token);
+        try {
+            const any = await copies.look();
+            if (now !== turn) return;
+            if (!any) return gate('Your PC is offline', "Nothing has been copied online yet. Turn on your laptop, then star the files you want to open while it's off.");
+            if (know()) return unlock(copies, {});
+            locked(copies, 'Your PC is offline', 'You can still open your starred files. Enter your Files password.');
+        } catch (e) {
+            if (now !== turn) return;
+            if (e.code === 'login') return logOut();
+            gate('Your PC is offline', e.code === 'none' ? 'Turn on your laptop and make sure the hub app is running and connected. This page will notice on its own.' : e instanceof HubError ? e.message : 'Turn on your laptop to open your files.');
+        }
+    }
+    let target = null;      // what the password box unlocks
+    function locked(what, title, text) { target = what; gate(title, text, true); }
 
     $('unlock').addEventListener('submit', async (e) => {
         e.preventDefault();
@@ -93,7 +119,7 @@
         button.disabled = true;
         button.textContent = 'Unlocking';
         try {
-            await unlock({ password: box.value, keep: $('remember').checked });
+            await unlock(target, { password: box.value, keep: $('remember').checked });
         } finally {
             box.value = '';
             button.disabled = false;
@@ -101,34 +127,40 @@
         }
     });
 
-    async function unlock({ password, keep }) {
-        const line = hub;
+    async function unlock(what, { password, keep }) {
+        const now = turn;
         try {
-            const got = await line.unlock({ password, remembered });
+            const got = await what.unlock({ password, remembered: password === undefined ? know() : null });
+            if (now !== turn) return;
+            session = got;
             if (keep) remembered = await Remember.save(got);
-            wasUnlocked = true;
+            src = what;
             lastTouch = Date.now();
             $('gate').hidden = true;
             $('browser').hidden = false;
+            const away = src !== hub;
+            for (const id of ['new-folder']) $(id).hidden = away;
+            $('mode').hidden = !away;
+            $('mode').textContent = away ? `Your laptop is off, so these are your starred copies from ${new Date(src.made).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}. Anything you change is saved and goes to your laptop when it's back on.` : '';
             await load(path);
         } catch (err) {
-            if (line !== hub || err.code === 'lost') return;      // the page is already reconnecting
-            if (remembered && err.code !== 'locked') { remembered = null; await Remember.forget(); }
-            gate('Unlock your files', 'Enter the Files password you set in the hub app.', true);
+            if (now !== turn || err.code === 'lost') return;      // the page is already reconnecting
+            if (know() && err.code !== 'locked') { remembered = session = null; await Remember.forget(); }
+            locked(what, 'Unlock your files', 'Enter the Files password you set in the hub app.');
             $('unlock-error').textContent = err instanceof HubError ? err.message : 'Something went wrong. Try again.';
         }
     }
 
     // Locking also makes this device forget, so the password is needed again.
     async function lock() {
-        remembered = null;
+        remembered = session = src = null;
+        turn++;
         await Remember.forget();
         $('remember').checked = false;
         if ($('viewer').open) { openFile = null; $('viewer').close(); }
         if ($('ask').open) $('ask').close();
         $('list').replaceChildren();
         path = '';
-        wasUnlocked = false;
         hub.close();
         connect();
     }
@@ -141,14 +173,16 @@
 
     // ---- The list ----
     async function load(to) {
+        if (!src) return;
         const n = ++loadCount;
         try {
-            const r = await hub.ask({ do: 'list', path: to });
+            const r = await src.ask({ do: 'list', path: to });
             if (n !== loadCount) return;
             path = to;
             notice(r.more ? 'This folder has a lot in it, so only the first 5,000 items are shown.' : '');
             crumbs();
             r.items.sort((a, b) => b.dir - a.dir || a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' }));
+            canStar = !!r.stars;
             $('list').replaceChildren(...r.items.map(row));
             $('empty').hidden = r.items.length > 0;
         } catch (e) {
@@ -159,18 +193,28 @@
     function crumbs() {
         const parts = path ? path.split('/') : [];
         const link = (label, to, last) => el('button', { type: 'button', textContent: label, disabled: last, onclick: () => load(to) });
-        const out = [link(hub.info.name, '', !parts.length)];
+        const out = [link(src.info.name, '', !parts.length)];
         parts.forEach((p, i) => out.push(el('span', { textContent: '/', ariaHidden: 'true' }), link(p, parts.slice(0, i + 1).join('/'), i === parts.length - 1)));
         $('crumbs').replaceChildren(...out);
     }
     function row(item) {
-        const open = el('button', { type: 'button', className: 'open', onclick: () => (item.dir ? load(inPath(item.name)) : view(item)) },
+        const away = src !== hub, gone = away && !item.dir && !item.copied;
+        const open = el('button', { type: 'button', className: 'open', onclick: () => (item.dir ? load(inPath(item.name)) : gone ? notice(`${item.name} isn't starred, so it needs your laptop on.`) : view(item)) },
             el('span', { className: 'kind', textContent: item.dir ? 'Folder' : (ext(item.name) || 'file').slice(0, 6).toUpperCase() }),
             el('span', { className: 'name', textContent: item.name }));
+        const tag = item.waiting ? 'Waiting for your laptop' : gone ? 'Needs laptop' : item.star ? '\u2605' : '';
+        if (tag) open.append(el('span', { className: 'tag', textContent: tag, title: item.star ? (item.dir || item.copied ? 'Starred: opens even when your laptop is off' : 'Starred: the copy is still being made') : '' }));
         const more = el('details', { className: 'more' }, el('summary', { ariaLabel: `Options for ${item.name}`, textContent: 'More' }));
         const act = (label, fn) => el('button', { type: 'button', textContent: label, onclick: () => { more.open = false; fn(item); } });
-        more.append(el('div', { className: 'menu' }, ...(item.dir ? [] : [act('Download', save)]), act('Rename', rename), act('Delete', remove)));
-        return el('li', { className: item.dir ? 'folder' : '' }, open,
+        const choices = [];
+        if (!item.dir && !gone) choices.push(act('Download', save));
+        if (!away) {
+            if (canStar && item.star !== 'folder') choices.push(act(item.star ? 'Unstar' : 'Star', star));
+            choices.push(act('Rename', rename), act('Delete', remove));
+        }
+        more.append(el('div', { className: 'menu' }, ...choices));
+        if (!choices.length) more.style.visibility = 'hidden';
+        return el('li', { className: `${item.dir ? 'folder' : ''}${gone || (away && item.dir && !item.copied) ? ' gone' : ''}` }, open,
             el('span', { className: 'meta', textContent: item.dir ? '' : size(item.size) }),
             el('span', { className: 'meta date', textContent: when(item.time) }), more);
     }
@@ -183,25 +227,31 @@
     }
 
     // ---- Changing things ----
+    async function star(item) {
+        await src.ask({ do: 'star', path: inPath(item.name), on: !item.star }).then(async () => {
+            await load(path);
+            if (!item.star) notice(`Starred ${item.name}. Hub is copying it online so you can open it when your laptop is off.`);
+        }, report);
+    }
     async function rename(item) {
         const a = await ask({ title: `Rename ${item.name}`, value: item.name, buttons: [['Cancel', ''], ['Rename', 'ok', true]] });
         if (!a || !a.text || a.text === item.name) return;
-        await hub.ask({ do: 'rename', path: inPath(item.name), name: a.text }).then(() => load(path), report);
+        await src.ask({ do: 'rename', path: inPath(item.name), name: a.text }).then(() => load(path), report);
     }
     async function remove(item) {
         const a = await ask({ title: `Delete ${item.name}?`, text: 'It goes to the Recycle Bin on your PC, so you can still get it back there.', buttons: [['Keep it', ''], ['Delete', 'ok', true]] });
-        if (a) await hub.ask({ do: 'remove', path: inPath(item.name) }).then(() => load(path), report);
+        if (a) await src.ask({ do: 'remove', path: inPath(item.name) }).then(() => load(path), report);
     }
     $('new-folder').onclick = async () => {
         const a = await ask({ title: 'New folder', value: '', buttons: [['Cancel', ''], ['Create', 'ok', true]] });
-        if (a && a.text) await hub.ask({ do: 'makeFolder', path, name: a.text }).then(() => load(path), report);
+        if (a && a.text) await src.ask({ do: 'makeFolder', path, name: a.text }).then(() => load(path), report);
     };
     $('new-text').onclick = async () => {
         const a = await ask({ title: 'New text file', value: 'notes.txt', buttons: [['Cancel', ''], ['Create', 'ok', true]] });
         if (!a || !a.text) return;
         const name = ext(a.text) ? a.text : `${a.text}.txt`, dir = path;
         try {
-            const r = await hub.upload(dir, name, new Blob([]));
+            const r = await src.upload(dir, name, new Blob([]));
             await load(dir);
             view({ name: r.name, size: 0, time: r.time });
         } catch (e) { report(e); }
@@ -222,10 +272,10 @@
         for (const file of files) {
             const t = transfer(`Uploading ${file.name}`);
             try {
-                await hub.upload(dir, file.name, file, t).catch(async (e) => {
+                await src.upload(dir, file.name, file, t).catch(async (e) => {
                     if (e.code !== 'exists') throw e;
                     const a = await ask({ title: `${file.name} is already there`, text: 'Replacing it moves the old one to the Recycle Bin on your PC.', buttons: [['Skip', ''], ['Replace', 'replace'], ['Keep both', 'both', true]] });
-                    if (a) await hub.upload(dir, file.name, file, { ...t, mode: a.choice });
+                    if (a) await src.upload(dir, file.name, file, { ...t, mode: a.choice });
                 });
             } catch (e) {
                 if (e.code === 'lost') { t.done(); return; }
@@ -256,7 +306,7 @@
     async function save(item) {
         if (item.size > DOWNLOAD_LIMIT) return notice(`${item.name} is ${size(item.size)}. Files over 500 MB are too big to download here.`);
         const t = transfer(`Downloading ${item.name}`);
-        try { giveFile(new Blob(await hub.download(inPath(item.name), item.size, item.time, t)), item.name); }
+        try { giveFile(new Blob(await src.download(inPath(item.name), item.size, item.time, t)), item.name); }
         catch (e) { if (e.code === 'changed') await load(path); report(e); }
         finally { t.done(); }
     }
@@ -284,7 +334,7 @@
         body.replaceChildren(bar);
         try {
             let parts = [];
-            if (item.size) parts = await hub.download(inPath(item.name), item.size, item.time, { signal: me.stop.signal, progress: (p) => { bar.value = p; } });
+            if (item.size) parts = await src.download(inPath(item.name), item.size, item.time, { signal: me.stop.signal, progress: (p) => { bar.value = p; } });
             if (openFile !== me) return;
             if (isText) return edit(me, parts);
             me.blob = new Blob(parts, { type });
@@ -319,21 +369,22 @@
         const me = openFile, button = $('viewer-save');
         const now = me.box.value;
         const text = (me.bom ? '\uFEFF' : '') + (me.crlf ? now.replace(/\n/g, '\r\n') : now);
+        if (!src) return notice('Not saved. The connection dropped, so press Download to keep your changes.', 'viewer-note');
         button.disabled = true;
         try {
             let r;
-            try { r = await hub.upload(me.dir, me.item.name, new Blob([text]), { mode: 'replace', time: me.item.time }); }
+            try { r = await src.upload(me.dir, me.item.name, new Blob([text]), { mode: 'replace', time: me.item.time }); }
             catch (e) {
                 if (e.code !== 'changed') throw e;
                 const a = await ask({ title: 'This file also changed on your PC', text: 'Keep both saves yours as a second copy, so nothing is lost.', buttons: [['Not yet', ''], ['Keep both', 'both', true]] });
                 if (!a) return;
-                r = await hub.upload(me.dir, me.item.name, new Blob([text]), { mode: 'both' });
+                r = await src.upload(me.dir, me.item.name, new Blob([text]), { mode: 'both' });
                 me.item = { ...me.item, name: r.name };
                 $('viewer-name').textContent = r.name;
             }
             me.item = { ...me.item, size: r.size, time: r.time };
             me.saved = now;
-            notice('Saved to your PC.', 'viewer-note');
+            notice(src === hub ? 'Saved to your PC.' : "Saved. It'll go to your laptop when it's back on.", 'viewer-note');
             load(path);
         } catch (e) {
             notice(e.code === 'lost' ? 'Not saved. The connection dropped, so press Download to keep your changes.' : e instanceof HubError ? `Not saved. ${e.message}` : 'Not saved. Try again.', 'viewer-note');

@@ -6,10 +6,10 @@
     <meta name="theme-color" content="#FCFCFC">
     <meta name="robots" content="noindex">
     <!-- Only this site's own scripts may run here, and this page may only talk to the login server. -->
-    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' blob:; media-src blob:; connect-src https://login-node-tcxf.onrender.com wss://login-node-tcxf.onrender.com; base-uri 'none'; form-action 'none'">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' blob:; media-src blob:; connect-src https://s3.us-east-005.backblazeb2.com https://login-node-tcxf.onrender.com wss://login-node-tcxf.onrender.com; base-uri 'none'; form-action 'none'">
     <title>Files | Justin Richardson</title>
     <link rel="stylesheet" href="../../style.css">
-    <link rel="stylesheet" href="files.css?v=2">
+    <link rel="stylesheet" href="files.css?v=3">
     <link rel="icon" href="../../imgs/tempfavicon.png">
     <script src="../../theme.js"></script>
 </head>
@@ -60,6 +60,7 @@
                     <input type="file" id="picker" multiple hidden>
                 </div>
             </div>
+            <p id="mode" class="notice" hidden></p>
             <p id="notice" class="notice" role="status" hidden></p>
             <ul id="transfers" aria-label="Transfers"></ul>
             <ul id="list" aria-label="Files"></ul>
@@ -87,10 +88,11 @@
         </form>
     </dialog>
 
-    <script src="protocol.js?v=2"></script>
-    <script src="connection.js?v=2"></script>
-    <script src="remember.js?v=2"></script>
-    <script src="files.js?v=2"></script>
+    <script src="protocol.js?v=3"></script>
+    <script src="connection.js?v=3"></script>
+    <script src="copies.js?v=3"></script>
+    <script src="remember.js?v=3"></script>
+    <script src="files.js?v=3"></script>
     <script src="../../topo-mesh.js"></script>
 </body>
 </html>
