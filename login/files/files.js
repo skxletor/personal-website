@@ -14,7 +14,7 @@
     const TEXT = new Set('txt md csv tsv json xml html css js ts py m c h cpp hpp ino java gcode nc log ini cfg yaml yml tex bat ps1 sh'.split(' '));
     const ext = (name) => (name.match(/\.([^.]+)$/) || ['', ''])[1].toLowerCase();
 
-    let hub = null, path = '', openFile = null, retry = 1000, loadCount = 0, lastTouch = Date.now(), wasUnlocked = false;
+    let hub = null, path = '', openFile = null, retry = 1000, loadCount = 0, lastTouch = Date.now(), wasUnlocked = false, remembered = null;
 
     // ---- Small helpers ----
     function el(tag, props = {}, ...kids) {
@@ -66,14 +66,17 @@
             online(yes) {
                 retry = 1000;
                 pc(yes ? 'PC connected' : 'PC offline', yes);
-                if (yes) {
+                if (yes && remembered) {
+                    gate('Unlocking', 'This device is remembered, so you can skip the password.');
+                    unlock({});
+                } else if (yes) {
                     gate(wasUnlocked ? 'Your PC reconnected' : 'Unlock your files', wasUnlocked ? 'Enter your Files password to pick up where you left off.' : 'Enter the Files password you set in the hub app.', true);
                 } else {
                     gate('Your PC is offline', 'Turn on your laptop and make sure the hub app is running and connected. This page will notice on its own.');
                 }
             },
             lost(reason) {
-                if (reason === 'login') { localStorage.removeItem('token'); location.href = '../'; return; }
+                if (reason === 'login') { localStorage.removeItem('token'); Remember.forget().then(() => { location.href = '../'; }); return; }
                 pc('Reconnecting');
                 gate('Connecting to the server', 'This can take up to a minute if the server was asleep.');
                 setTimeout(connect, retry);
@@ -90,14 +93,7 @@
         button.disabled = true;
         button.textContent = 'Unlocking';
         try {
-            await hub.unlock(box.value);
-            wasUnlocked = true;
-            lastTouch = Date.now();
-            $('gate').hidden = true;
-            $('browser').hidden = false;
-            await load(path);
-        } catch (err) {
-            $('unlock-error').textContent = err instanceof HubError ? err.message : 'Something went wrong. Try again.';
+            await unlock({ password: box.value, keep: $('remember').checked });
         } finally {
             box.value = '';
             button.disabled = false;
@@ -105,7 +101,29 @@
         }
     });
 
-    function lock() {
+    async function unlock({ password, keep }) {
+        const line = hub;
+        try {
+            const got = await line.unlock({ password, remembered });
+            if (keep) remembered = await Remember.save(got);
+            wasUnlocked = true;
+            lastTouch = Date.now();
+            $('gate').hidden = true;
+            $('browser').hidden = false;
+            await load(path);
+        } catch (err) {
+            if (line !== hub || err.code === 'lost') return;      // the page is already reconnecting
+            if (remembered && err.code !== 'locked') { remembered = null; await Remember.forget(); }
+            gate('Unlock your files', 'Enter the Files password you set in the hub app.', true);
+            $('unlock-error').textContent = err instanceof HubError ? err.message : 'Something went wrong. Try again.';
+        }
+    }
+
+    // Locking also makes this device forget, so the password is needed again.
+    async function lock() {
+        remembered = null;
+        await Remember.forget();
+        $('remember').checked = false;
         if ($('viewer').open) { openFile = null; $('viewer').close(); }
         if ($('ask').open) $('ask').close();
         $('list').replaceChildren();
@@ -117,7 +135,8 @@
     $('lock').onclick = async () => { if (await okToLeave()) lock(); };
     for (const t of ['pointerdown', 'keydown']) addEventListener(t, () => { lastTouch = Date.now(); }, { passive: true });
     setInterval(() => {
-        if (!$('browser').hidden && Date.now() - lastTouch > IDLE_LOCK_MS && !$('transfers').children.length && !unsaved()) lock();
+        if (remembered && Date.now() > remembered.until && !$('transfers').children.length && !unsaved()) return lock();
+        if (!remembered && !$('browser').hidden && Date.now() - lastTouch > IDLE_LOCK_MS && !$('transfers').children.length && !unsaved()) lock();
     }, 30000);
 
     // ---- The list ----
@@ -339,5 +358,5 @@
     addEventListener('beforeunload', (e) => { if (unsaved() || $('transfers').children.length) e.preventDefault(); });
 
     gate('Connecting to the server', 'This can take up to a minute if the server was asleep.');
-    connect();
+    Remember.load().then((r) => { remembered = r; connect(); });
 })();

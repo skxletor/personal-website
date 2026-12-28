@@ -9,7 +9,7 @@
     <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' blob:; media-src blob:; connect-src https://login-node-tcxf.onrender.com wss://login-node-tcxf.onrender.com; base-uri 'none'; form-action 'none'">
     <title>Files | Justin Richardson</title>
     <link rel="stylesheet" href="../../style.css">
-    <link rel="stylesheet" href="files.css">
+    <link rel="stylesheet" href="files.css?v=2">
     <link rel="icon" href="../../imgs/tempfavicon.png">
     <script src="../../theme.js"></script>
 </head>
@@ -43,6 +43,7 @@
                     <input type="password" id="files-password" autocomplete="off" autocapitalize="none" spellcheck="false" required>
                     <button type="submit" class="btn main">Unlock</button>
                 </div>
+                <label class="remember"><input type="checkbox" id="remember"> Remember me on this device for 3 days</label>
                 <p class="error" id="unlock-error" role="alert"></p>
             </form>
         </section>
@@ -86,9 +87,10 @@
         </form>
     </dialog>
 
-    <script src="protocol.js"></script>
-    <script src="connection.js"></script>
-    <script src="files.js"></script>
+    <script src="protocol.js?v=2"></script>
+    <script src="connection.js?v=2"></script>
+    <script src="remember.js?v=2"></script>
+    <script src="files.js?v=2"></script>
     <script src="../../topo-mesh.js"></script>
 </body>
 </html>

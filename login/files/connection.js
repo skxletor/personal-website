@@ -66,7 +66,8 @@ class HubConnection {
     }
 
     // Proves the Files password to the PC, and makes the PC prove it back.
-    async unlock(password) {
+    // Takes the password, or a remembered { key, salt }. Gives back { key, salt }.
+    async unlock({ password, remembered }) {
         const P = HubProtocol;
         const mine = P.random(32);
         const refused = (m) => {
@@ -78,14 +79,17 @@ class HubConnection {
         let m = await this.step(P.packet(P.KIND.HELLO, { random: P.b64(mine) }));
         if (m[0] !== P.KIND.CHALLENGE) refused(m);
         const c = P.parse(m);
-        const master = await P.deriveMaster(password, P.unb64(c.salt), c.iterations);
-        const keys = await P.sessionKeys(master, mine, P.unb64(c.random));
+        // A new salt means the Files password was changed, so the remembered one is no good.
+        if (remembered && remembered.salt !== c.salt) throw new HubError('Your Files password was changed. Enter the new one.', 'forget');
+        const key = remembered ? remembered.key : await P.keepable(await P.deriveMaster(password, P.unb64(c.salt), c.iterations));
+        const keys = await P.sessionKeys(key, mine, P.unb64(c.random));
         m = await this.step(P.packet(P.KIND.PROOF, await P.prove(keys, 'site')));
         if (m[0] !== P.KIND.WELCOME) refused(m);
         if (!await P.checkProof(keys, 'hub', m.slice(1))) throw new HubError("That wasn't your PC answering. Nothing was sent.", 'fake');
         this.seal = P.sealer(keys.toHub);
         this.open = P.opener(keys.toSite);
         this.info = await this.ask({ do: 'info' });
+        return { key, salt: c.salt };
     }
 
     ask(request, body) {

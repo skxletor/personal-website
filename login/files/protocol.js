@@ -33,9 +33,12 @@
         return new Uint8Array(await subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt, iterations }, base, 256));
     }
 
+    // A form of the key that the browser can use but never show, even to this page.
+    const keepable = (master) => subtle.importKey('raw', master, 'HKDF', false, ['deriveBits']);
+
     // One-visit keys: one for each direction, plus one to prove the password.
     async function sessionKeys(master, siteRandom, hubRandom) {
-        const base = await subtle.importKey('raw', master, 'HKDF', false, ['deriveBits']);
+        const base = master instanceof CryptoKey ? master : await keepable(master);
         const bits = new Uint8Array(await subtle.deriveBits(
             { name: 'HKDF', hash: 'SHA-256', salt: join(siteRandom, hubRandom), info: enc.encode('hub v1 session') }, base, 768));
         const aes = (b) => subtle.importKey('raw', b, 'AES-GCM', false, ['encrypt', 'decrypt']);
@@ -83,5 +86,5 @@
     const packet = (kind, data) => join(Uint8Array.of(kind), data instanceof Uint8Array ? data : enc.encode(JSON.stringify(data)));
     const parse = (message) => JSON.parse(dec.decode(message.subarray(1)));
 
-    return { KIND, MIN_ITERATIONS, random, b64, unb64, join, deriveMaster, sessionKeys, prove, checkProof, sealer, opener, packet, parse };
+    return { KIND, MIN_ITERATIONS, random, b64, unb64, join, deriveMaster, keepable, sessionKeys, prove, checkProof, sealer, opener, packet, parse };
 });
