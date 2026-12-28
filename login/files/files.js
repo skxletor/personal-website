@@ -258,6 +258,21 @@
     };
 
     // ---- Moving files ----
+    // With the laptop on, a file that also has an online copy comes from
+    // Backblaze, which doesn't use up Render's monthly data.
+    async function get(item, options) {
+        const p = inPath(item.name);
+        if (src === hub && item.copy && session) {
+            try {
+                const copies = new CopiesConnection(token);
+                copies.lock = await HubProtocol.storageKey(session.key);
+                copies.index = { files: { [p]: item.copy } };
+                const parts = await copies.download(p, item.size, item.time, options);
+                if (parts.reduce((n, x) => n + x.length, 0) === item.size) return parts;
+            } catch (e) { if (e.code === 'cancelled') throw e; }       // otherwise get it from the laptop
+        }
+        return src.download(p, item.size, item.time, options);
+    }
     function transfer(label) {
         const stop = new AbortController();
         const bar = el('progress', { max: 1, value: 0, ariaLabel: label });
@@ -306,7 +321,7 @@
     async function save(item) {
         if (item.size > DOWNLOAD_LIMIT) return notice(`${item.name} is ${size(item.size)}. Files over 500 MB are too big to download here.`);
         const t = transfer(`Downloading ${item.name}`);
-        try { giveFile(new Blob(await src.download(inPath(item.name), item.size, item.time, t)), item.name); }
+        try { giveFile(new Blob(await get(item, t)), item.name); }
         catch (e) { if (e.code === 'changed') await load(path); report(e); }
         finally { t.done(); }
     }
@@ -334,7 +349,7 @@
         body.replaceChildren(bar);
         try {
             let parts = [];
-            if (item.size) parts = await src.download(inPath(item.name), item.size, item.time, { signal: me.stop.signal, progress: (p) => { bar.value = p; } });
+            if (item.size) parts = await get(item, { signal: me.stop.signal, progress: (p) => { bar.value = p; } });
             if (openFile !== me) return;
             if (isText) return edit(me, parts);
             me.blob = new Blob(parts, { type });
