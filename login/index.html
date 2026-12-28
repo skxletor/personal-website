@@ -171,7 +171,7 @@
             localStorage.setItem('token', data.token);
             window.location.href = '../login/dashboard/';
         } else {
-            alert('Wrong username or password');
+            alert(data.error || 'Wrong username or password');
         }
     });
 </script>

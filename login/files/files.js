@@ -1,0 +1,343 @@
+// The Files page: buttons, lists and pop-ups.
+(function () {
+    const $ = (id) => document.getElementById(id);
+    const token = localStorage.getItem('token');
+    if (!token) { location.href = '../'; return; }
+
+    const IDLE_LOCK_MS = 30 * 60 * 1000;
+    const PREVIEW_LIMIT = 100 * 1024 * 1024;
+    const DOWNLOAD_LIMIT = 500 * 1024 * 1024;
+    const TEXT_LIMIT = 2 * 1024 * 1024;
+    const IMAGES = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', bmp: 'image/bmp', svg: 'image/svg+xml' };
+    const VIDEO = { mp4: 'video/mp4', webm: 'video/webm', mov: 'video/quicktime' };
+    const AUDIO = { mp3: 'audio/mpeg', wav: 'audio/wav', m4a: 'audio/mp4', ogg: 'audio/ogg' };
+    const TEXT = new Set('txt md csv tsv json xml html css js ts py m c h cpp hpp ino java gcode nc log ini cfg yaml yml tex bat ps1 sh'.split(' '));
+    const ext = (name) => (name.match(/\.([^.]+)$/) || ['', ''])[1].toLowerCase();
+
+    let hub = null, path = '', openFile = null, retry = 1000, loadCount = 0, lastTouch = Date.now(), wasUnlocked = false;
+
+    // ---- Small helpers ----
+    function el(tag, props = {}, ...kids) {
+        const n = Object.assign(document.createElement(tag), props);
+        n.append(...kids);
+        return n;
+    }
+    function size(n) {
+        if (n < 1000) return `${n} B`;
+        for (const u of ['KB', 'MB', 'GB']) { n /= 1000; if (n < 999.5 || u === 'GB') return `${n < 10 ? n.toFixed(1) : Math.round(n)} ${u}`; }
+    }
+    const when = (t) => new Date(t).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+    const inPath = (name) => (path ? `${path}/${name}` : name);
+    function notice(text, where = 'notice') { const n = $(where); n.textContent = text || ''; n.hidden = !text; }
+
+    // A pop-up question. Gives back the button's value, or null if closed.
+    function ask({ title, text = '', value = null, buttons }) {
+        const d = $('ask'), input = $('ask-input');
+        $('ask-title').textContent = title;
+        $('ask-text').textContent = text;
+        input.hidden = value === null;
+        input.value = value || '';
+        input.setAttribute('aria-label', title);
+        $('ask-buttons').replaceChildren(...buttons.map(([label, val, main]) =>
+            el('button', { type: 'submit', value: val, textContent: label, className: main ? 'btn main' : 'btn' })));
+        d.returnValue = '';
+        d.showModal();
+        if (value !== null) { input.focus(); const dot = value.lastIndexOf('.'); input.setSelectionRange(0, dot > 0 ? dot : value.length); }
+        // Enter should press the main button, not the first one.
+        input.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); $('ask-buttons').querySelector('.main').click(); } };
+        return new Promise((done) => {
+            d.onclose = () => done(d.returnValue ? { choice: d.returnValue, text: input.value.trim() } : null);
+        });
+    }
+
+    // ---- Connecting ----
+    function gate(title, text, form) {
+        $('gate').hidden = false;
+        $('browser').hidden = true;
+        $('gate-title').textContent = title;
+        $('gate-text').textContent = text;
+        $('unlock').hidden = !form;
+        if (form && matchMedia('(hover: hover)').matches) $('files-password').focus();
+    }
+    function pc(text, on) { $('pc').textContent = text; $('pc').classList.toggle('on', !!on); }
+
+    function connect() {
+        hub = new HubConnection({
+            online(yes) {
+                retry = 1000;
+                pc(yes ? 'PC connected' : 'PC offline', yes);
+                if (yes) {
+                    gate(wasUnlocked ? 'Your PC reconnected' : 'Unlock your files', wasUnlocked ? 'Enter your Files password to pick up where you left off.' : 'Enter the Files password you set in the hub app.', true);
+                } else {
+                    gate('Your PC is offline', 'Turn on your laptop and make sure the hub app is running and connected. This page will notice on its own.');
+                }
+            },
+            lost(reason) {
+                if (reason === 'login') { localStorage.removeItem('token'); location.href = '../'; return; }
+                pc('Reconnecting');
+                gate('Connecting to the server', 'This can take up to a minute if the server was asleep.');
+                setTimeout(connect, retry);
+                retry = Math.min(retry * 2, 20000);
+            },
+        });
+        hub.connect(token);
+    }
+
+    $('unlock').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const box = $('files-password'), button = e.target.querySelector('button');
+        $('unlock-error').textContent = '';
+        button.disabled = true;
+        button.textContent = 'Unlocking';
+        try {
+            await hub.unlock(box.value);
+            wasUnlocked = true;
+            lastTouch = Date.now();
+            $('gate').hidden = true;
+            $('browser').hidden = false;
+            await load(path);
+        } catch (err) {
+            $('unlock-error').textContent = err instanceof HubError ? err.message : 'Something went wrong. Try again.';
+        } finally {
+            box.value = '';
+            button.disabled = false;
+            button.textContent = 'Unlock';
+        }
+    });
+
+    function lock() {
+        if ($('viewer').open) { openFile = null; $('viewer').close(); }
+        if ($('ask').open) $('ask').close();
+        $('list').replaceChildren();
+        path = '';
+        wasUnlocked = false;
+        hub.close();
+        connect();
+    }
+    $('lock').onclick = async () => { if (await okToLeave()) lock(); };
+    for (const t of ['pointerdown', 'keydown']) addEventListener(t, () => { lastTouch = Date.now(); }, { passive: true });
+    setInterval(() => {
+        if (!$('browser').hidden && Date.now() - lastTouch > IDLE_LOCK_MS && !$('transfers').children.length && !unsaved()) lock();
+    }, 30000);
+
+    // ---- The list ----
+    async function load(to) {
+        const n = ++loadCount;
+        try {
+            const r = await hub.ask({ do: 'list', path: to });
+            if (n !== loadCount) return;
+            path = to;
+            notice(r.more ? 'This folder has a lot in it, so only the first 5,000 items are shown.' : '');
+            crumbs();
+            r.items.sort((a, b) => b.dir - a.dir || a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' }));
+            $('list').replaceChildren(...r.items.map(row));
+            $('empty').hidden = r.items.length > 0;
+        } catch (e) {
+            if (e.code === 'missing' && to) return load(to.split('/').slice(0, -1).join('/'));
+            report(e);
+        }
+    }
+    function crumbs() {
+        const parts = path ? path.split('/') : [];
+        const link = (label, to, last) => el('button', { type: 'button', textContent: label, disabled: last, onclick: () => load(to) });
+        const out = [link(hub.info.name, '', !parts.length)];
+        parts.forEach((p, i) => out.push(el('span', { textContent: '/', ariaHidden: 'true' }), link(p, parts.slice(0, i + 1).join('/'), i === parts.length - 1)));
+        $('crumbs').replaceChildren(...out);
+    }
+    function row(item) {
+        const open = el('button', { type: 'button', className: 'open', onclick: () => (item.dir ? load(inPath(item.name)) : view(item)) },
+            el('span', { className: 'kind', textContent: item.dir ? 'Folder' : (ext(item.name) || 'file').slice(0, 6).toUpperCase() }),
+            el('span', { className: 'name', textContent: item.name }));
+        const more = el('details', { className: 'more' }, el('summary', { ariaLabel: `Options for ${item.name}`, textContent: 'More' }));
+        const act = (label, fn) => el('button', { type: 'button', textContent: label, onclick: () => { more.open = false; fn(item); } });
+        more.append(el('div', { className: 'menu' }, ...(item.dir ? [] : [act('Download', save)]), act('Rename', rename), act('Delete', remove)));
+        return el('li', { className: item.dir ? 'folder' : '' }, open,
+            el('span', { className: 'meta', textContent: item.dir ? '' : size(item.size) }),
+            el('span', { className: 'meta date', textContent: when(item.time) }), more);
+    }
+    document.addEventListener('click', (e) => document.querySelectorAll('.more[open]').forEach((m) => { if (!m.contains(e.target)) m.open = false; }));
+
+    function report(e) {
+        if (e.code === 'cancelled' || e.code === 'lost') return;
+        if (!(e instanceof HubError)) console.error(e);
+        notice(e instanceof HubError ? e.message : 'Something went wrong. Try again.');
+    }
+
+    // ---- Changing things ----
+    async function rename(item) {
+        const a = await ask({ title: `Rename ${item.name}`, value: item.name, buttons: [['Cancel', ''], ['Rename', 'ok', true]] });
+        if (!a || !a.text || a.text === item.name) return;
+        await hub.ask({ do: 'rename', path: inPath(item.name), name: a.text }).then(() => load(path), report);
+    }
+    async function remove(item) {
+        const a = await ask({ title: `Delete ${item.name}?`, text: 'It goes to the Recycle Bin on your PC, so you can still get it back there.', buttons: [['Keep it', ''], ['Delete', 'ok', true]] });
+        if (a) await hub.ask({ do: 'remove', path: inPath(item.name) }).then(() => load(path), report);
+    }
+    $('new-folder').onclick = async () => {
+        const a = await ask({ title: 'New folder', value: '', buttons: [['Cancel', ''], ['Create', 'ok', true]] });
+        if (a && a.text) await hub.ask({ do: 'makeFolder', path, name: a.text }).then(() => load(path), report);
+    };
+    $('new-text').onclick = async () => {
+        const a = await ask({ title: 'New text file', value: 'notes.txt', buttons: [['Cancel', ''], ['Create', 'ok', true]] });
+        if (!a || !a.text) return;
+        const name = ext(a.text) ? a.text : `${a.text}.txt`, dir = path;
+        try {
+            const r = await hub.upload(dir, name, new Blob([]));
+            await load(dir);
+            view({ name: r.name, size: 0, time: r.time });
+        } catch (e) { report(e); }
+    };
+
+    // ---- Moving files ----
+    function transfer(label) {
+        const stop = new AbortController();
+        const bar = el('progress', { max: 1, value: 0, ariaLabel: label });
+        const li = el('li', {}, el('span', { textContent: label }), bar, el('button', { type: 'button', className: 'btn', textContent: 'Cancel', onclick: () => stop.abort() }));
+        $('transfers').append(li);
+        return { signal: stop.signal, progress: (p) => { bar.value = p; }, done: () => li.remove() };
+    }
+    async function uploadAll(files) {
+        const dir = path;
+        notice('');
+        let trouble = '';
+        for (const file of files) {
+            const t = transfer(`Uploading ${file.name}`);
+            try {
+                await hub.upload(dir, file.name, file, t).catch(async (e) => {
+                    if (e.code !== 'exists') throw e;
+                    const a = await ask({ title: `${file.name} is already there`, text: 'Replacing it moves the old one to the Recycle Bin on your PC.', buttons: [['Skip', ''], ['Replace', 'replace'], ['Keep both', 'both', true]] });
+                    if (a) await hub.upload(dir, file.name, file, { ...t, mode: a.choice });
+                });
+            } catch (e) {
+                if (e.code === 'lost') { t.done(); return; }
+                if (e.code !== 'cancelled') trouble = `${file.name}: ${e instanceof HubError ? e.message : 'could not be read. (Folders have to be uploaded file by file.)'}`;
+            } finally { t.done(); }
+        }
+        if (dir === path) await load(path);
+        if (trouble) notice(trouble);
+    }
+    $('upload').onclick = () => $('picker').click();
+    $('picker').onchange = () => { const f = [...$('picker').files]; $('picker').value = ''; uploadAll(f); };
+    addEventListener('dragover', (e) => { e.preventDefault(); if (!$('browser').hidden && !$('viewer').open) document.body.classList.add('dropping'); });
+    addEventListener('dragleave', (e) => { if (!e.relatedTarget) document.body.classList.remove('dropping'); });
+    addEventListener('drop', (e) => {
+        e.preventDefault();
+        document.body.classList.remove('dropping');
+        if (!$('browser').hidden && !$('viewer').open && e.dataTransfer.files.length) uploadAll([...e.dataTransfer.files]);
+    });
+
+    function giveFile(blob, name) {
+        const url = URL.createObjectURL(blob);
+        const a = el('a', { href: url, download: name });
+        document.body.append(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 60000);
+    }
+    async function save(item) {
+        if (item.size > DOWNLOAD_LIMIT) return notice(`${item.name} is ${size(item.size)}. Files over 500 MB are too big to download here.`);
+        const t = transfer(`Downloading ${item.name}`);
+        try { giveFile(new Blob(await hub.download(inPath(item.name), item.size, item.time, t)), item.name); }
+        catch (e) { if (e.code === 'changed') await load(path); report(e); }
+        finally { t.done(); }
+    }
+
+    // ---- Looking at and editing one file ----
+    const unsaved = () => !!(openFile && openFile.box && openFile.box.value !== openFile.saved);
+    async function okToLeave() {
+        if (!unsaved()) return true;
+        return !!await ask({ title: 'Leave without saving?', text: `Your changes to ${openFile.item.name} will be lost.`, buttons: [['Keep editing', '', true], ['Leave', 'ok']] });
+    }
+    async function view(item) {
+        const e = ext(item.name), type = IMAGES[e] || VIDEO[e] || AUDIO[e] || (e === 'pdf' && 'application/pdf');
+        const isText = TEXT.has(e) && item.size <= TEXT_LIMIT;
+        const me = openFile = { item, dir: path, stop: new AbortController() };
+        $('viewer-name').textContent = item.name;
+        $('viewer-save').hidden = true;
+        notice('', 'viewer-note');
+        const body = $('viewer-body');
+        if (!$('viewer').open) $('viewer').showModal();
+        if (!type && !isText || item.size > PREVIEW_LIMIT) {
+            body.replaceChildren(el('p', { className: 'empty', textContent: `This kind of file (${size(item.size)}) can't be shown here. Download it to open it. To save your changes back, upload it again and choose Replace.` }));
+            return;
+        }
+        const bar = el('progress', { max: 1, value: 0, ariaLabel: 'Loading' });
+        body.replaceChildren(bar);
+        try {
+            let parts = [];
+            if (item.size) parts = await hub.download(inPath(item.name), item.size, item.time, { signal: me.stop.signal, progress: (p) => { bar.value = p; } });
+            if (openFile !== me) return;
+            if (isText) return edit(me, parts);
+            me.blob = new Blob(parts, { type });
+            me.url = URL.createObjectURL(me.blob);
+            if (IMAGES[e]) body.replaceChildren(el('img', { src: me.url, alt: item.name }));
+            else if (VIDEO[e]) body.replaceChildren(el('video', { src: me.url, controls: true, playsInline: true }));
+            else if (AUDIO[e]) body.replaceChildren(el('audio', { src: me.url, controls: true }));
+            else body.replaceChildren(el('a', { className: 'btn main', href: me.url, target: '_blank', rel: 'noopener', textContent: 'Open the PDF' }));
+        } catch (err) {
+            if (openFile !== me) return;
+            $('viewer').close();
+            if (err.code === 'changed') await load(path);
+            report(err);
+        }
+    }
+    function edit(me, parts) {
+        let bytes = HubProtocol.join(...parts), text;
+        me.bom = bytes[0] === 0xEF && bytes[1] === 0xBB && bytes[2] === 0xBF;
+        try { text = new TextDecoder('utf-8', { fatal: true }).decode(bytes); }
+        catch {
+            $('viewer-body').replaceChildren(el('p', { className: 'empty', textContent: "This file isn't saved as normal text, so editing it here could scramble it. Download it instead." }));
+            return;
+        }
+        me.crlf = /\r\n/.test(text);         // keep Windows-style line endings if it had them
+        me.box = el('textarea', { spellcheck: false, value: text });
+        me.box.setAttribute('aria-label', `Contents of ${me.item.name}`);
+        me.saved = me.box.value;
+        $('viewer-body').replaceChildren(me.box);
+        $('viewer-save').hidden = false;
+    }
+    $('viewer-save').onclick = async () => {
+        const me = openFile, button = $('viewer-save');
+        const now = me.box.value;
+        const text = (me.bom ? '\uFEFF' : '') + (me.crlf ? now.replace(/\n/g, '\r\n') : now);
+        button.disabled = true;
+        try {
+            let r;
+            try { r = await hub.upload(me.dir, me.item.name, new Blob([text]), { mode: 'replace', time: me.item.time }); }
+            catch (e) {
+                if (e.code !== 'changed') throw e;
+                const a = await ask({ title: 'This file also changed on your PC', text: 'Keep both saves yours as a second copy, so nothing is lost.', buttons: [['Not yet', ''], ['Keep both', 'both', true]] });
+                if (!a) return;
+                r = await hub.upload(me.dir, me.item.name, new Blob([text]), { mode: 'both' });
+                me.item = { ...me.item, name: r.name };
+                $('viewer-name').textContent = r.name;
+            }
+            me.item = { ...me.item, size: r.size, time: r.time };
+            me.saved = now;
+            notice('Saved to your PC.', 'viewer-note');
+            load(path);
+        } catch (e) {
+            notice(e.code === 'lost' ? 'Not saved. The connection dropped, so press Download to keep your changes.' : e instanceof HubError ? `Not saved. ${e.message}` : 'Not saved. Try again.', 'viewer-note');
+        } finally { button.disabled = false; }
+    };
+    $('viewer-save-as').onclick = () => {
+        if (openFile.box) return giveFile(new Blob([openFile.box.value]), openFile.item.name);
+        if (openFile.blob) return giveFile(openFile.blob, openFile.item.name);
+        const item = openFile.item;
+        $('viewer').close();
+        save(item);
+    };
+    $('viewer-close').onclick = async () => { if (await okToLeave()) $('viewer').close(); };
+    $('viewer').addEventListener('cancel', (e) => { if (unsaved()) { e.preventDefault(); $('viewer-close').click(); } });
+    $('viewer').addEventListener('close', () => {
+        if (!openFile) return;
+        openFile.stop.abort();
+        if (openFile.url) { const u = openFile.url; setTimeout(() => URL.revokeObjectURL(u), 60000); }
+        openFile = null;
+        $('viewer-body').replaceChildren();
+    });
+    addEventListener('beforeunload', (e) => { if (unsaved() || $('transfers').children.length) e.preventDefault(); });
+
+    gate('Connecting to the server', 'This can take up to a minute if the server was asleep.');
+    connect();
+})();

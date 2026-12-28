@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <meta name="theme-color" content="#FCFCFC">
+    <meta name="robots" content="noindex">
+    <!-- Only this site's own scripts may run here, and this page may only talk to the login server. -->
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' blob:; media-src blob:; connect-src https://login-node-tcxf.onrender.com wss://login-node-tcxf.onrender.com; base-uri 'none'; form-action 'none'">
+    <title>Files | Justin Richardson</title>
+    <link rel="stylesheet" href="../../style.css">
+    <link rel="stylesheet" href="files.css">
+    <link rel="icon" href="../../imgs/tempfavicon.png">
+    <script src="../../theme.js"></script>
+</head>
+<body>
+    <canvas id="bg-canvas"></canvas>
+    <div class="safari-grad safari-grad-top"></div>
+
+    <header id="header">
+        <a href="../../" class="brand">JR</a>
+        <nav id="nav">
+            <a href="../../">Home</a>
+            <a href="../dashboard/">Dashboard</a>
+            <a href="./" class="active" aria-current="page">Files</a>
+        </nav>
+    </header>
+
+    <main class="files-page">
+        <div class="files-top">
+            <h1>Files</h1>
+            <span class="pc" id="pc" role="status">Connecting</span>
+            <button id="theme-toggle"></button>
+        </div>
+
+        <!-- Shown until the Files password is entered -->
+        <section id="gate" class="gate" hidden>
+            <h2 id="gate-title"></h2>
+            <p id="gate-text"></p>
+            <form id="unlock" hidden>
+                <label for="files-password">Files password</label>
+                <div class="gate-row">
+                    <input type="password" id="files-password" autocomplete="off" autocapitalize="none" spellcheck="false" required>
+                    <button type="submit" class="btn main">Unlock</button>
+                </div>
+                <p class="error" id="unlock-error" role="alert"></p>
+            </form>
+        </section>
+
+        <!-- Shown after -->
+        <section id="browser" hidden>
+            <div class="bar">
+                <nav id="crumbs" aria-label="Folder"></nav>
+                <div class="actions">
+                    <button class="btn main" id="upload">Upload</button>
+                    <button class="btn" id="new-folder">New folder</button>
+                    <button class="btn" id="new-text">New text file</button>
+                    <button class="btn" id="lock">Lock</button>
+                    <input type="file" id="picker" multiple hidden>
+                </div>
+            </div>
+            <p id="notice" class="notice" role="status" hidden></p>
+            <ul id="transfers" aria-label="Transfers"></ul>
+            <ul id="list" aria-label="Files"></ul>
+            <p id="empty" class="empty" hidden>This folder is empty. Upload something, or drop files anywhere on this page.</p>
+        </section>
+    </main>
+
+    <dialog id="viewer" class="viewer">
+        <div class="viewer-top">
+            <h2 id="viewer-name"></h2>
+            <button class="btn" id="viewer-save-as">Download</button>
+            <button class="btn main" id="viewer-save" hidden>Save</button>
+            <button class="btn" id="viewer-close">Close</button>
+        </div>
+        <p id="viewer-note" class="notice" role="status" hidden></p>
+        <div id="viewer-body"></div>
+    </dialog>
+
+    <dialog id="ask" class="ask">
+        <form method="dialog" id="ask-form">
+            <h2 id="ask-title"></h2>
+            <p id="ask-text"></p>
+            <input type="text" id="ask-input" autocomplete="off" spellcheck="false">
+            <div class="ask-buttons" id="ask-buttons"></div>
+        </form>
+    </dialog>
+
+    <script src="protocol.js"></script>
+    <script src="connection.js"></script>
+    <script src="files.js"></script>
+    <script src="../../topo-mesh.js"></script>
+</body>
+</html>
