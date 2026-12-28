@@ -63,7 +63,7 @@ main { flex: 1; padding: clamp(20px, 3.4vw, 48px) var(--side) clamp(48px, 7vw, 9
 .lines { list-style: none; margin: 0; padding: 0; border-bottom: 1px solid #000; font-family: var(--mono); font-size: var(--small); }
 .lines li { border-top: 1px solid #000; padding: 9px 0; }
 .cube { flex: 2 1 330px; align-self: center; min-width: 0; height: clamp(300px, 34vw, max(300px, min(60vh, 690px))); position: relative; }
-.cube canvas { position: absolute; inset: 0; width: 100%; height: 100%; image-rendering: pixelated; cursor: grab; touch-action: pan-y; }
+.cube canvas { position: absolute; inset: 0; width: 100%; height: 100%; image-rendering: pixelated; cursor: grab; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
 @media (min-width: 800px) { .about { padding-right: 0; } }
 
 /* Projects */
