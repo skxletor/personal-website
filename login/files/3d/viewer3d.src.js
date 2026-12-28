@@ -293,7 +293,6 @@ async function show(box, bytes, kind, { up = 'z', base = '', signal } = {}) {
     return {
         size: size.toArray(), low: raw.min.toArray(), high: raw.max.toArray(), section, measure, triangles: Math.round(triangles), canEdge, canvas, home, edges,
         reverse: (on) => { controls.reversed = on; },
-        flip: () => { upright(up === 'z' ? 'y' : 'z'); home(); },
         close() {
             watch.disconnect(); cancelAnimationFrame(waiting); cancelAnimationFrame(looking); shapes.clear();
             scene.traverse((o) => { if (o.geometry) o.geometry.dispose(); for (const m of [].concat(o.material || [])) m.dispose(); });

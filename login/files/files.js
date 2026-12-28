@@ -372,7 +372,7 @@
     let ready3d = null;
     function load3d() {
         return ready3d = ready3d || new Promise((done, fail) => {
-            document.head.append(el('script', { src: '3d/viewer3d.js?v=3', onload: done, onerror: () => { ready3d = null; fail(new HubError("The 3D viewer didn't load. Try again.", '3d')); } }));
+            document.head.append(el('script', { src: '3d/viewer3d.js?v=4', onload: done, onerror: () => { ready3d = null; fail(new HubError("The 3D viewer didn't load. Try again.", '3d')); } }));
         });
     }
     // Shows a model. "from" is the file to fetch: the file itself, or the 3D view made from it.
@@ -461,7 +461,7 @@
             } });
             panel.append(result, cutBox, mouse);
             const lines = el('button', { type: 'button', className: 'btn', textContent: 'Hide edges', onclick: () => { const on = lines.textContent === 'Show edges'; v.edges(on); lines.textContent = on ? 'Hide edges' : 'Show edges'; } });
-            tools.append(el('button', { type: 'button', className: 'btn', textContent: 'Reset view', onclick: v.home }), el('button', { type: 'button', className: 'btn', textContent: 'Flip upright', onclick: v.flip }), ...(v.canEdge ? [lines] : []), cutButton, measureButton, units, mouseButton);
+            tools.append(el('button', { type: 'button', className: 'btn', textContent: 'Reset view', onclick: v.home }), ...(v.canEdge ? [lines] : []), cutButton, measureButton, units, mouseButton);
             stage.append(tools, panel, dims);
             redo();
             v.home();
