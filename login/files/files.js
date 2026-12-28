@@ -372,11 +372,11 @@
     let ready3d = null;
     function load3d() {
         return ready3d = ready3d || new Promise((done, fail) => {
-            document.head.append(el('script', { src: '3d/viewer3d.js?v=2', onload: done, onerror: () => { ready3d = null; fail(new HubError("The 3D viewer didn't load. Try again.", '3d')); } }));
+            document.head.append(el('script', { src: '3d/viewer3d.js?v=3', onload: done, onerror: () => { ready3d = null; fail(new HubError("The 3D viewer didn't load. Try again.", '3d')); } }));
         });
     }
     // Shows a model. "from" is the file to fetch: the file itself, or the 3D view made from it.
-    async function model(me, p, from, kind, up = 'z') {
+    async function model(me, p, from, kind, up) {
         const bar = el('progress', { max: 1, value: 0, ariaLabel: 'Loading' }), say = el('p', { className: 'empty', textContent: 'Loading' });
         $('viewer-body').replaceChildren(el('div', { className: 'wait' }, say, bar));
         try {
@@ -388,7 +388,10 @@
             await new Promise((r) => setTimeout(r, 30));
             const stage = el('div', { className: 'stage' }), tools = el('div', { className: 'tools' });
             $('viewer-body').append(stage);
-            const v = await Viewer3D.show(stage, HubProtocol.join(...parts), kind, { up, base: new URL('3d/', location.href).href, signal: me.stop.signal });
+            const bytes = HubProtocol.join(...parts);
+            // SolidWorks calls Y up. Most other programs, and 3D printers, call Z up.
+            if (!up) up = kind === 'step' && /SwSTEP|SolidWorks/i.test(new TextDecoder().decode(bytes.subarray(0, 4000))) ? 'y' : 'z';
+            const v = await Viewer3D.show(stage, bytes, kind, { up, base: new URL('3d/', location.href).href, signal: me.stop.signal });
             if (openFile !== me) return v.close();
             me.close3d = v.close;
             $('viewer-body').firstChild.remove();
@@ -415,18 +418,20 @@
             });
             const cutBox = el('div', { hidden: true }, el('p', { textContent: 'With two or three cuts, only what is past all of them is removed.' }), ...cutRows.map((c) => c.row));
 
-            // Measuring: click two spots.
+            // Measuring: click one thing for its size, or two for what's between them.
             const result = el('div', { hidden: true, role: 'status' });
             let last = null;
+            const area = (n) => (inches ? `${(n / 645.16).toFixed(3)} in\u00b2` : `${n.toFixed(2)} mm\u00b2`);
+            const say2 = (r) => (r.unit === 'angle' ? `${r.value.toFixed(2)}\u00b0` : r.unit === 'area' ? area(r.value) : r.unit === 'xyz' ? r.value.map((n, i) => `${'XYZ'[i]} ${show(Math.abs(n) < 5e-5 ? 0 : n)}`).join(', ') : show(r.value));
             const tell = (m) => {
                 last = m;
                 if (!m) return;
-                if (m.points < 2) return result.replaceChildren(el('p', { textContent: m.points ? 'Now click the second spot.' : 'Click two spots on the model. Clicking near a corner grabs it exactly.' }));
-                result.replaceChildren(el('strong', { textContent: show(m.distance) }), ...(m.gap > 1e-4 && Math.abs(m.gap - m.distance) > 1e-4 ? [el('p', { textContent: `Between the two faces: ${show(m.gap)}` })] : []),
-                    el('p', { textContent: `X ${show(m.parts[0])}, Y ${show(m.parts[1])}, Z ${show(m.parts[2])}` }));
+                if (!m.names.length) return result.replaceChildren(el('p', { textContent: 'Click a corner, edge or face to see its size. Click a second one to measure between them.' }));
+                result.replaceChildren(el('p', { className: 'picked', textContent: m.names.join(' to ') }), ...(m.main ? [el('p', { textContent: m.main.label }), el('strong', { textContent: say2(m.main) })] : []),
+                    ...m.rows.map((r) => el('p', { textContent: `${r.label}: ${say2(r)}` })));
             };
             refresh.push(() => tell(last));
-            const tidy = () => { panel.hidden = cutBox.hidden && result.hidden; };
+            const tidy = () => { panel.hidden = cutBox.hidden && result.hidden && mouse.hidden; };
             const cutButton = el('button', { type: 'button', className: 'btn', textContent: 'Section', ariaExpanded: 'false', onclick: () => {
                 cutBox.hidden = !cutBox.hidden;
                 cutButton.classList.toggle('main', !cutBox.hidden);
@@ -442,11 +447,24 @@
                 v.measure(result.hidden ? null : tell);
                 tidy();
             } });
-            panel.append(result, cutBox);
+            // How to move around, and SolidWorks' own "reverse the wheel" setting.
+            const wheel = el('input', { type: 'checkbox', checked: localStorage.getItem('filesWheel') === 'reversed' });
+            wheel.onchange = () => { localStorage.setItem('filesWheel', wheel.checked ? 'reversed' : ''); v.reverse(wheel.checked); };
+            v.reverse(wheel.checked);
+            const mouse = el('div', { hidden: true }, el('dl', { className: 'keys' }, ...[['Middle drag', 'Turn'], ['Ctrl + middle drag', 'Slide'], ['Shift + middle drag', 'Zoom'], ['Alt + middle drag', 'Roll'], ['Wheel', 'Zoom at the pointer'], ['Middle double-click, or F', 'Fit to screen'], ['Middle click on the model', 'Turn around that spot'], ['Arrow keys', 'Turn a little']].flatMap(([k, d]) => [el('dt', { textContent: k }), el('dd', { textContent: d })])),
+                el('p', { textContent: 'On a touchpad, left drag turns and right drag slides. On a phone, one finger turns, and two slide and zoom.' }), el('label', { className: 'check' }, wheel, 'Reverse the wheel'));
+            const mouseButton = el('button', { type: 'button', className: 'btn', textContent: 'Controls', ariaExpanded: 'false', onclick: () => {
+                mouse.hidden = !mouse.hidden;
+                mouseButton.classList.toggle('main', !mouse.hidden);
+                mouseButton.ariaExpanded = String(!mouse.hidden);
+                tidy();
+            } });
+            panel.append(result, cutBox, mouse);
             const lines = el('button', { type: 'button', className: 'btn', textContent: 'Hide edges', onclick: () => { const on = lines.textContent === 'Show edges'; v.edges(on); lines.textContent = on ? 'Hide edges' : 'Show edges'; } });
-            tools.append(el('button', { type: 'button', className: 'btn', textContent: 'Reset view', onclick: v.fit }), el('button', { type: 'button', className: 'btn', textContent: 'Flip upright', onclick: v.flip }), ...(v.canEdge ? [lines] : []), cutButton, measureButton, units, dims);
-            stage.append(tools, panel);
+            tools.append(el('button', { type: 'button', className: 'btn', textContent: 'Reset view', onclick: v.home }), el('button', { type: 'button', className: 'btn', textContent: 'Flip upright', onclick: v.flip }), ...(v.canEdge ? [lines] : []), cutButton, measureButton, units, mouseButton);
+            stage.append(tools, panel, dims);
             redo();
+            v.home();
         } catch (err) {
             if (openFile !== me) return;
             const text = err instanceof HubError ? err.message : /WebGL/i.test(err.message) ? "This browser can't show 3D. Try another one." : err.plain ? err.message : "That file couldn't be shown. Try downloading it instead.";
