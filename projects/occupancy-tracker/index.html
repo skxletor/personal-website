@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#FFFFFF">
+    <meta name="description" content="A device that counts the people in a room with two distance sensors, by Justin Richardson.">
+    <title>Room occupancy tracker | Justin Richardson</title>
+    <link rel="icon" href="../../imgs/tempfavicon.png">
+    <link rel="preload" href="../../fonts/DepartureMono.woff2" as="font" type="font/woff2" crossorigin>
+    <link rel="stylesheet" href="../../site.css?v=1">
+</head>
+<body>
+<header class="tabs">
+    <nav aria-label="Site">
+        <a href="../../">home</a>
+        <a href="../../about/">about me</a>
+        <a href="../../projects/" aria-current="page">projects</a>
+        <a href="../../login/">personal login</a>
+    </nav>
+</header>
+<main class="project">
+    <div class="stack">
+        <a class="back" href="../">back to projects</a>
+        <h1>room occupancy tracker</h1>
+        <p class="dates">march 2026 - may 2026</p>
+    </div>
+    <div class="stack parts">
+        <h2>parts list</h2>
+        <ul class="lines">
+            <li>2x VL53L1X ToF Sensors</li>
+            <li>Breadboard</li>
+            <li>Jumper cables</li>
+            <li>ESP32 Dev Board</li>
+            <li>100 &micro;F Capacitor</li>
+            <li>20W USB-C Power Cable</li>
+        </ul>
+    </div>
+    <div class="part">
+        <h2>purpose/future plans</h2>
+    <section class="step">
+        <div><div class="shot wide"><img src="../../imgs/pages/log.jpg" alt="Activity log showing people entering and leaving, with times"><img class="dots" src="../../imgs/pages/log-1bit.png" alt=""></div></div>
+        <div class="stack">
+            <p>This device was created to track the number of people present in my dorm room at any given time. The data was collected by two ToF sensors that detected when the front door was opened and if anyone walked into or out of the room, depending on which sensor triggered first. The final count of people in the room was sent to my website via a websocket and displayed on the home page as well as in the partner login dashboard. A short log with the given times of the sensor activity was displayed in the partner login dashboard for debugging purposes, along with a count override in the case of any errors.</p>
+        </div>
+    </section>
+    </div>
+    <div class="part">
+        <h2>creation</h2>
+        <div class="steps">
+    <section class="step">
+        <div><div class="shot"><img src="../../imgs/pages/single.jpg" alt="One distance sensor and an ESP32 on a breadboard"><img class="dots" src="../../imgs/pages/single-1bit.png" alt=""></div></div>
+        <div class="stack">
+            <p>I began my testing with a single ToF sensor to make sure I had the proper libraries and code to record distance with the sensors.</p>
+            <p>Upon testing with two sensors, I kept running into errors that stemmed from the ESP32 being unable to deliver a steady current to the sensors, so I purchased a 100 &micro;F capacitor to even out the flow, and the sensors began to produce readings as expected. I also needed to restart each sensor using its XSHUT pin and assign a different address to each one since both sensors used the same I<sup>2</sup>C port.</p>
+        </div>
+    </section>
+    <section class="step flip">
+        <div><div class="shot"><img src="../../imgs/pages/sensors.jpg" alt="Two distance sensors and an ESP32 wired up on a breadboard"><img class="dots" src="../../imgs/pages/sensors-1bit.png" alt=""></div></div>
+        <div class="stack">
+            <p>Once I had both sensors outputting their live distances, I created some baseline code to sense the direction of a person entering or leaving, but without incorporating the logic for the door opening or closing affecting the room count. One main issue with the code that persisted for quite some time was that sometimes a person entering would not be registered by the sensors and the count would be off from there on out. This was later mitigated by changing the sensor logic to detect once the door had swung open, decreasing the &ldquo;break&rdquo; threshold, and decreasing the time interval between each measurement.</p>
+        </div>
+    </section>
+    <section class="step">
+        <div><div class="shot"><img src="../../imgs/pages/wall.jpg" alt="The finished tracker mounted on the wall"><img class="dots" src="../../imgs/pages/wall-1bit.png" alt=""></div></div>
+        <div class="stack">
+            <p>The device worked with very high accuracy, save for a few exceptions, and was affixed to the wall next to the door via a 3D printed breadboard mount and command strips.</p>
+            <p>Unfortunately, the sensors could only sense one person entry/exit per cycle, meaning if two people were to enter at the same time without closing the door between each entry, this would not be reflected by the count.</p>
+        </div>
+    </section>
+    <section class="step flip">
+        <div><div class="shot"><img src="../../imgs/pages/schematic.jpg" alt="Circuit schematic on a whiteboard"><img class="dots" src="../../imgs/pages/schematic-1bit.png" alt=""></div></div>
+        <div class="stack">
+            <p>I also planned on creating a more permanent construction: soldering all the components to a perfboard, a 3D printed housing with an exposed USB-C port for power, and an adjusted sensor angle for a different door setup, since I was only staying in that dorm until May 2026. I also created a rudimentary circuit schematic for this future, more permanent circuit.</p>
+            <p>For the future of this project, I plan on possibly creating a more advanced V2 that might involve a Raspberry Pi with a camera module that could much more accurately detect any entries or exits than my simple two-sensor setup.</p>
+        </div>
+    </section>
+        </div>
+    </div>
+</main>
+<footer class="contact" id="contact">
+    <h2>contact</h2>
+    <div>
+        <button type="button" class="copy">jr01[at]outlook.com</button>
+        <button type="button" class="copy">jrichardson330[at]gatech.edu</button>
+        <a href="https://www.linkedin.com/in/justin-richardson-84366b384/">linkedin</a>
+    </div>
+</footer>
+<script src="../../contact.js"></script>
+</body>
+</html>
