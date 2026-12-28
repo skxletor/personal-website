@@ -372,7 +372,7 @@
     let ready3d = null;
     function load3d() {
         return ready3d = ready3d || new Promise((done, fail) => {
-            document.head.append(el('script', { src: '3d/viewer3d.js?v=1', onload: done, onerror: () => { ready3d = null; fail(new HubError("The 3D viewer didn't load. Try again.", '3d')); } }));
+            document.head.append(el('script', { src: '3d/viewer3d.js?v=2', onload: done, onerror: () => { ready3d = null; fail(new HubError("The 3D viewer didn't load. Try again.", '3d')); } }));
         });
     }
     // Shows a model. "from" is the file to fetch: the file itself, or the 3D view made from it.
@@ -393,10 +393,60 @@
             me.close3d = v.close;
             $('viewer-body').firstChild.remove();
             v.canvas.setAttribute('aria-label', `3D view of ${me.item.name}`);
+            // Sizes come in mm. The choice of units is remembered in this browser.
+            let inches = localStorage.getItem('filesUnits') === 'in';
+            const show = (mm) => (inches ? `${(mm / 25.4).toFixed(3)} in` : `${mm.toFixed(2)} mm`);
+            const dims = el('span', { className: 'dims', title: ['stl', 'obj', 'glb'].includes(kind) ? "This kind of file doesn't say its units, so this assumes mm" : 'Overall size' });
+            const panel = el('div', { className: 'panel', hidden: true }), refresh = [];
+            const redo = () => { dims.textContent = v.size.map((n) => (inches ? (n / 25.4).toFixed(3) : n.toFixed(2))).join(' \u00d7 ') + (inches ? ' in' : ' mm'); refresh.forEach((f) => f()); };
+            const units = el('button', { type: 'button', className: 'btn', onclick: () => { inches = !inches; localStorage.setItem('filesUnits', inches ? 'in' : 'mm'); units.textContent = inches ? 'Use mm' : 'Use inches'; redo(); }, textContent: inches ? 'Use mm' : 'Use inches' });
+
+            // Section view: one row for each direction.
+            const cutRows = ['x', 'y', 'z'].map((axis, i) => {
+                const low = v.low[i], high = v.high[i], cut = { at: (low + high) / 2, flip: false };
+                const on = el('input', { type: 'checkbox', ariaLabel: `Cut across ${axis.toUpperCase()}` }), value = el('output', {});
+                const slide = el('input', { type: 'range', min: 0, max: 1000, value: 500, ariaLabel: `Where to cut ${axis.toUpperCase()}` });
+                const apply = () => { value.textContent = show(cut.at); v.section(axis, on.checked ? { ...cut } : null); };
+                on.onchange = apply;
+                slide.oninput = () => { cut.at = low + ((high - low) * slide.value) / 1000; on.checked = true; apply(); };
+                const flip = el('button', { type: 'button', className: 'btn', textContent: 'Flip', onclick: () => { cut.flip = !cut.flip; on.checked = true; apply(); } });
+                refresh.push(() => { value.textContent = show(cut.at); });
+                return { row: el('div', { className: 'cut' }, el('label', {}, on, axis.toUpperCase()), slide, value, flip), clear: () => { on.checked = false; apply(); } };
+            });
+            const cutBox = el('div', { hidden: true }, el('p', { textContent: 'With two or three cuts, only what is past all of them is removed.' }), ...cutRows.map((c) => c.row));
+
+            // Measuring: click two spots.
+            const result = el('div', { hidden: true, role: 'status' });
+            let last = null;
+            const tell = (m) => {
+                last = m;
+                if (!m) return;
+                if (m.points < 2) return result.replaceChildren(el('p', { textContent: m.points ? 'Now click the second spot.' : 'Click two spots on the model. Clicking near a corner grabs it exactly.' }));
+                result.replaceChildren(el('strong', { textContent: show(m.distance) }), ...(m.gap > 1e-4 && Math.abs(m.gap - m.distance) > 1e-4 ? [el('p', { textContent: `Between the two faces: ${show(m.gap)}` })] : []),
+                    el('p', { textContent: `X ${show(m.parts[0])}, Y ${show(m.parts[1])}, Z ${show(m.parts[2])}` }));
+            };
+            refresh.push(() => tell(last));
+            const tidy = () => { panel.hidden = cutBox.hidden && result.hidden; };
+            const cutButton = el('button', { type: 'button', className: 'btn', textContent: 'Section', ariaExpanded: 'false', onclick: () => {
+                cutBox.hidden = !cutBox.hidden;
+                cutButton.classList.toggle('main', !cutBox.hidden);
+                cutButton.ariaExpanded = String(!cutBox.hidden);
+                if (cutBox.hidden) cutRows.forEach((c) => c.clear());
+                tidy();
+            } });
+            const measureButton = el('button', { type: 'button', className: 'btn', textContent: 'Measure', ariaPressed: 'false', onclick: () => {
+                result.hidden = !result.hidden;
+                measureButton.classList.toggle('main', !result.hidden);
+                measureButton.ariaPressed = String(!result.hidden);
+                last = null;
+                v.measure(result.hidden ? null : tell);
+                tidy();
+            } });
+            panel.append(result, cutBox);
             const lines = el('button', { type: 'button', className: 'btn', textContent: 'Hide edges', onclick: () => { const on = lines.textContent === 'Show edges'; v.edges(on); lines.textContent = on ? 'Hide edges' : 'Show edges'; } });
-            tools.append(el('button', { type: 'button', className: 'btn', textContent: 'Reset view', onclick: v.fit }), el('button', { type: 'button', className: 'btn', textContent: 'Flip upright', onclick: v.flip }), ...(v.canEdge ? [lines] : []),
-                el('span', { className: 'dims', textContent: `${v.size.map((n) => (n >= 100 ? n.toFixed(0) : n.toFixed(n >= 10 ? 1 : 2))).join(' \u00d7 ')} mm`, title: ['stl', 'obj', 'glb'].includes(kind) ? "This kind of file doesn't say its units, so this assumes mm" : 'Overall size' }));
-            stage.append(tools);
+            tools.append(el('button', { type: 'button', className: 'btn', textContent: 'Reset view', onclick: v.fit }), el('button', { type: 'button', className: 'btn', textContent: 'Flip upright', onclick: v.flip }), ...(v.canEdge ? [lines] : []), cutButton, measureButton, units, dims);
+            stage.append(tools, panel);
+            redo();
         } catch (err) {
             if (openFile !== me) return;
             const text = err instanceof HubError ? err.message : /WebGL/i.test(err.message) ? "This browser can't show 3D. Try another one." : err.plain ? err.message : "That file couldn't be shown. Try downloading it instead.";
