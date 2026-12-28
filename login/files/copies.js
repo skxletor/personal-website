@@ -60,7 +60,8 @@ class CopiesConnection {
         const names = new Map(rows.map(([name, size, time]) => {
             const p = this.at(dir, name), folder = size < 0;
             const copied = folder ? Object.keys(this.index.files).some((f) => f.startsWith(p + '/')) : !!this.index.files[p];
-            return [name, { name, dir: folder, size: folder ? 0 : size, time, copied }];
+            const v = !folder && this.index.files[`.hub-views/${p}.step`];       // 3D view of a SolidWorks file
+            return [name, { name, dir: folder, size: folder ? 0 : size, time, copied, ...(folder && !this.index.tree[p]?.length ? { empty: true } : {}), ...(v && Math.abs(v.time - time) <= 2000 ? { view: { size: v.size, time: v.time } } : {}) }];
         }));
         for (const [p, e] of this.edits) if (e.dir === dir) names.set(e.name, { name: e.name, dir: false, size: e.size, time: e.made, copied: true, waiting: true, path: p });
         return names;

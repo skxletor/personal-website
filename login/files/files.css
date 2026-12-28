@@ -83,3 +83,13 @@ dialog::backdrop { background: var(--overlay-bg); }
     .actions { width: 100%; }
     .actions .btn { flex: 1 1 40%; justify-content: center; }
 }
+
+.stage { position: relative; width: 100%; height: 100%; min-height: 0; }
+.stage canvas { width: 100%; height: 100%; display: block; touch-action: none; border-radius: 8px; cursor: grab; }
+.stage canvas:active { cursor: grabbing; }
+.tools { position: absolute; left: 8px; right: 8px; bottom: 8px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; pointer-events: none; }
+.tools .btn { pointer-events: auto; }
+.dims { margin-left: auto; font-size: 0.88rem; background: var(--bg); padding: 6px 10px; border-radius: 7px; font-variant-numeric: tabular-nums; pointer-events: auto; }
+.wait, .ask3d { display: flex; flex-direction: column; align-items: center; gap: 12px; text-align: center; max-width: 480px; }
+.wait .empty, .ask3d .empty { padding: 0; }
+.stage:has(+ *), .wait + .stage { position: absolute; visibility: hidden; width: 90%; height: 80%; }

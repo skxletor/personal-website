@@ -11,6 +11,8 @@
     const IMAGES = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', bmp: 'image/bmp', svg: 'image/svg+xml' };
     const VIDEO = { mp4: 'video/mp4', webm: 'video/webm', mov: 'video/quicktime' };
     const AUDIO = { mp3: 'audio/mpeg', wav: 'audio/wav', m4a: 'audio/mp4', ogg: 'audio/ogg' };
+    const MODELS = new Set('stl obj 3mf glb step stp iges igs'.split(' '));
+    const SOLIDWORKS = new Set(['sldprt', 'sldasm']);
     const TEXT = new Set('txt md csv tsv json xml html css js ts py m c h cpp hpp ino java gcode nc log ini cfg yaml yml tex bat ps1 sh'.split(' '));
     const ext = (name) => (name.match(/\.([^.]+)$/) || ['', ''])[1].toLowerCase();
 
@@ -214,7 +216,7 @@
         }
         more.append(el('div', { className: 'menu' }, ...choices));
         if (!choices.length) more.style.visibility = 'hidden';
-        return el('li', { className: `${item.dir ? 'folder' : ''}${gone || (away && item.dir && !item.copied) ? ' gone' : ''}` }, open,
+        return el('li', { className: `${item.dir ? 'folder' : ''}${gone || (away && item.dir && !item.copied && !item.empty) ? ' gone' : ''}` }, open,
             el('span', { className: 'meta', textContent: item.dir ? '' : size(item.size) }),
             el('span', { className: 'meta date', textContent: when(item.time) }), more);
     }
@@ -260,8 +262,7 @@
     // ---- Moving files ----
     // With the laptop on, a file that also has an online copy comes from
     // Backblaze, which doesn't use up Render's monthly data.
-    async function get(item, options) {
-        const p = inPath(item.name);
+    async function get(item, options, p = inPath(item.name)) {
         if (src === hub && item.copy && session) {
             try {
                 const copies = new CopiesConnection(token);
@@ -341,6 +342,8 @@
         notice('', 'viewer-note');
         const body = $('viewer-body');
         if (!$('viewer').open) $('viewer').showModal();
+        if (SOLIDWORKS.has(e)) return solidworks(me);
+        if (MODELS.has(e) && item.size <= PREVIEW_LIMIT) return model(me, inPath(item.name), item, e === 'stp' ? 'step' : e);
         if (!type && !isText || item.size > PREVIEW_LIMIT) {
             body.replaceChildren(el('p', { className: 'empty', textContent: `This kind of file (${size(item.size)}) can't be shown here. Download it to open it. To save your changes back, upload it again and choose Replace.` }));
             return;
@@ -364,6 +367,82 @@
             if (err.code === 'changed') await load(path);
             report(err);
         }
+    }
+    // ---- 3D ----
+    let ready3d = null;
+    function load3d() {
+        return ready3d = ready3d || new Promise((done, fail) => {
+            document.head.append(el('script', { src: '3d/viewer3d.js?v=1', onload: done, onerror: () => { ready3d = null; fail(new HubError("The 3D viewer didn't load. Try again.", '3d')); } }));
+        });
+    }
+    // Shows a model. "from" is the file to fetch: the file itself, or the 3D view made from it.
+    async function model(me, p, from, kind, up = 'z') {
+        const bar = el('progress', { max: 1, value: 0, ariaLabel: 'Loading' }), say = el('p', { className: 'empty', textContent: 'Loading' });
+        $('viewer-body').replaceChildren(el('div', { className: 'wait' }, say, bar));
+        try {
+            const [parts] = await Promise.all([get(from, { signal: me.stop.signal, progress: (v) => { bar.value = v; } }, p), load3d()]);
+            if (openFile !== me) return;
+            if (p === inPath(me.item.name)) me.blob = new Blob(parts);
+            say.textContent = 'Building the 3D view';
+            bar.removeAttribute('value');
+            await new Promise((r) => setTimeout(r, 30));
+            const stage = el('div', { className: 'stage' }), tools = el('div', { className: 'tools' });
+            $('viewer-body').append(stage);
+            const v = await Viewer3D.show(stage, HubProtocol.join(...parts), kind, { up, base: new URL('3d/', location.href).href, signal: me.stop.signal });
+            if (openFile !== me) return v.close();
+            me.close3d = v.close;
+            $('viewer-body').firstChild.remove();
+            v.canvas.setAttribute('aria-label', `3D view of ${me.item.name}`);
+            const lines = el('button', { type: 'button', className: 'btn', textContent: 'Hide edges', onclick: () => { const on = lines.textContent === 'Show edges'; v.edges(on); lines.textContent = on ? 'Hide edges' : 'Show edges'; } });
+            tools.append(el('button', { type: 'button', className: 'btn', textContent: 'Reset view', onclick: v.fit }), el('button', { type: 'button', className: 'btn', textContent: 'Flip upright', onclick: v.flip }), ...(v.canEdge ? [lines] : []),
+                el('span', { className: 'dims', textContent: `${v.size.map((n) => (n >= 100 ? n.toFixed(0) : n.toFixed(n >= 10 ? 1 : 2))).join(' \u00d7 ')} mm`, title: ['stl', 'obj', 'glb'].includes(kind) ? "This kind of file doesn't say its units, so this assumes mm" : 'Overall size' }));
+            stage.append(tools);
+        } catch (err) {
+            if (openFile !== me) return;
+            const text = err instanceof HubError ? err.message : /WebGL/i.test(err.message) ? "This browser can't show 3D. Try another one." : err.plain ? err.message : "That file couldn't be shown. Try downloading it instead.";
+            $('viewer-body').replaceChildren(el('p', { className: 'empty', textContent: text }));
+        }
+    }
+    // SolidWorks files are shown from a copy that SolidWorks on the laptop makes.
+    async function solidworks(me) {
+        const { item } = me, p = inPath(item.name);
+        if (item.view) return model(me, `.hub-views/${p}.step`, item.view, 'step', 'y');
+        const text = el('p', { className: 'empty' }), panel = el('div', { className: 'ask3d' }, text);
+        $('viewer-body').replaceChildren(panel);
+        if (src !== hub) { text.textContent = "There's no 3D view of this yet. Open it here once while your laptop is on, and Hub will make one."; return; }
+        const make = el('button', { type: 'button', className: 'btn main', textContent: 'Make a 3D view' });
+        text.textContent = 'SolidWorks on your laptop needs to make a 3D view of this first. It only has to do that once, until you change the file.';
+        panel.append(make);
+        make.onclick = async () => {
+            make.hidden = true;
+            const bar = el('progress', { ariaLabel: 'Working' });
+            panel.append(bar);
+            text.textContent = 'Starting SolidWorks on your laptop. This can take a couple of minutes.';
+            try {
+                await src.ask({ do: 'makeView', path: p });
+                for (;;) {
+                    await new Promise((r) => setTimeout(r, 2000));
+                    if (openFile !== me) return;
+                    lastTouch = Date.now();
+                    const s = await src.ask({ do: 'viewState', path: p });
+                    if (s.state === 'working') text.textContent = 'SolidWorks is making the 3D view.';
+                    if (s.state === 'failed') throw new HubError(s.why, '3d');
+                    if (s.state === 'ready' || s.state === 'none') break;
+                }
+                const r = await src.ask({ do: 'list', path: me.dir }), now = r.items.find((i) => i.name === item.name);
+                if (openFile !== me) return;
+                if (!now || !now.view) throw new HubError('The file changed while that was happening. Try again.', '3d');
+                me.item = now;
+                load(path);
+                solidworks(me);
+            } catch (err) {
+                if (openFile !== me) return;
+                bar.remove();
+                make.hidden = false;
+                make.textContent = 'Try again';
+                text.textContent = err instanceof HubError ? err.message : 'Something went wrong. Try again.';
+            }
+        };
     }
     function edit(me, parts) {
         let bytes = HubProtocol.join(...parts), text;
@@ -417,6 +496,7 @@
     $('viewer').addEventListener('close', () => {
         if (!openFile) return;
         openFile.stop.abort();
+        if (openFile.close3d) openFile.close3d();
         if (openFile.url) { const u = openFile.url; setTimeout(() => URL.revokeObjectURL(u), 60000); }
         openFile = null;
         $('viewer-body').replaceChildren();
