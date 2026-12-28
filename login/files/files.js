@@ -372,7 +372,7 @@
     let ready3d = null;
     function load3d() {
         return ready3d = ready3d || new Promise((done, fail) => {
-            document.head.append(el('script', { src: '3d/viewer3d.js?v=4', onload: done, onerror: () => { ready3d = null; fail(new HubError("The 3D viewer didn't load. Try again.", '3d')); } }));
+            document.head.append(el('script', { src: '3d/viewer3d.js?v=5', onload: done, onerror: () => { ready3d = null; fail(new HubError("The 3D viewer didn't load. Try again.", '3d')); } }));
         });
     }
     // Shows a model. "from" is the file to fetch: the file itself, or the 3D view made from it.
@@ -431,7 +431,43 @@
                     ...m.rows.map((r) => el('p', { textContent: `${r.label}: ${say2(r)}` })));
             };
             refresh.push(() => tell(last));
-            const tidy = () => { panel.hidden = cutBox.hidden && result.hidden && mouse.hidden; };
+            // Parts: uncheck one to hide it. A sub-assembly's box covers everything in it.
+            const partBox = el('div', { hidden: true }), rows = [];
+            const inIt = (n) => (n.kids ? n.kids.flatMap(inIt) : [n.mesh]);
+            const total = v.parts.flatMap(inIt).length;
+            const partRow = (n) => {
+                const all = inIt(n), tick = el('input', { type: 'checkbox', checked: true }), line = el('div', { className: 'part-row' });
+                const row = { n, tick, kids: [] }, kids = n.kids && el('ul', { hidden: total > 30 });
+                rows.push(row);
+                if (kids) {
+                    for (const k of n.kids) { const r = partRow(k); row.kids.push(r.row); kids.append(r.item); }
+                    const open = el('button', { type: 'button', className: 'open-part', onclick: () => { kids.hidden = !kids.hidden; label(); } });
+                    const label = () => { open.textContent = kids.hidden ? '+' : '-'; open.ariaExpanded = String(!kids.hidden); open.ariaLabel = `${kids.hidden ? 'Show' : 'Hide'} what's in ${n.label}`; };
+                    label();
+                    line.append(open);
+                }
+                line.prepend(el('label', {}, tick, el('span', { textContent: n.label })));
+                line.onpointerenter = (e) => { if (e.pointerType === 'mouse') v.point(all); };
+                line.onpointerleave = () => v.point(null);
+                tick.onchange = () => { v.showParts(all, tick.checked); sync(row, tick.checked); above(); };
+                return { row, item: el('li', {}, line, ...(kids ? [kids] : [])) };
+            };
+            const sync = (r, on) => { r.tick.checked = on; r.tick.indeterminate = false; r.kids.forEach((k) => sync(k, on)); };
+            const above = () => { for (const r of [...rows].reverse()) if (r.kids.length) { r.tick.checked = r.kids.every((k) => k.tick.checked); r.tick.indeterminate = !r.tick.checked && r.kids.some((k) => k.tick.checked || k.tick.indeterminate); } };
+            if (total) {
+                const tops = v.parts.map(partRow), everything = v.parts.flatMap(inIt);
+                const setAll = (on) => { v.showParts(everything, on); tops.forEach((t) => sync(t.row, on)); };
+                partBox.append(el('div', { className: 'part-all' }, el('button', { type: 'button', className: 'btn', textContent: 'Show all', onclick: () => setAll(true) }), el('button', { type: 'button', className: 'btn', textContent: 'Hide all', onclick: () => setAll(false) })),
+                    el('ul', { className: 'part-list', ariaLabel: 'Parts' }, ...tops.map((t) => t.item)));
+            }
+            const partButton = el('button', { type: 'button', className: 'btn', textContent: 'Parts', ariaExpanded: 'false', onclick: () => {
+                partBox.hidden = !partBox.hidden;
+                partButton.classList.toggle('main', !partBox.hidden);
+                partButton.ariaExpanded = String(!partBox.hidden);
+                v.point(null);
+                tidy();
+            } });
+            const tidy = () => { panel.hidden = [cutBox, result, mouse, partBox].every((b) => b.hidden); };
             const cutButton = el('button', { type: 'button', className: 'btn', textContent: 'Section', ariaExpanded: 'false', onclick: () => {
                 cutBox.hidden = !cutBox.hidden;
                 cutButton.classList.toggle('main', !cutBox.hidden);
@@ -459,9 +495,9 @@
                 mouseButton.ariaExpanded = String(!mouse.hidden);
                 tidy();
             } });
-            panel.append(result, cutBox, mouse);
+            panel.append(result, cutBox, partBox, mouse);
             const lines = el('button', { type: 'button', className: 'btn', textContent: 'Hide edges', onclick: () => { const on = lines.textContent === 'Show edges'; v.edges(on); lines.textContent = on ? 'Hide edges' : 'Show edges'; } });
-            tools.append(el('button', { type: 'button', className: 'btn', textContent: 'Reset view', onclick: v.home }), ...(v.canEdge ? [lines] : []), cutButton, measureButton, units, mouseButton);
+            tools.append(el('button', { type: 'button', className: 'btn', textContent: 'Reset view', onclick: v.home }), ...(v.canEdge ? [lines] : []), ...(total ? [partButton] : []), cutButton, measureButton, units, mouseButton);
             stage.append(tools, panel, dims);
             redo();
             v.home();
