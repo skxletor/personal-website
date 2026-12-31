@@ -212,7 +212,7 @@
         if (!item.dir && !gone) choices.push(act('Download', save));
         if (!away) {
             if (canStar && item.star !== 'folder') choices.push(act(item.star ? 'Unstar' : 'Star', star));
-            choices.push(act('Rename', rename), act('Delete', remove));
+            choices.push(act('Rename', rename));
         }
         more.append(el('div', { className: 'menu' }, ...choices));
         if (!choices.length) more.style.visibility = 'hidden';
@@ -239,10 +239,6 @@
         const a = await ask({ title: `Rename ${item.name}`, value: item.name, buttons: [['Cancel', ''], ['Rename', 'ok', true]] });
         if (!a || !a.text || a.text === item.name) return;
         await src.ask({ do: 'rename', path: inPath(item.name), name: a.text }).then(() => load(path), report);
-    }
-    async function remove(item) {
-        const a = await ask({ title: `Delete ${item.name}?`, text: 'It goes to the Recycle Bin on your PC, so you can still get it back there.', buttons: [['Keep it', ''], ['Delete', 'ok', true]] });
-        if (a) await src.ask({ do: 'remove', path: inPath(item.name) }).then(() => load(path), report);
     }
     $('new-folder').onclick = async () => {
         const a = await ask({ title: 'New folder', value: '', buttons: [['Cancel', ''], ['Create', 'ok', true]] });
